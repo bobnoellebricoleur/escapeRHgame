@@ -105,8 +105,10 @@ label.l{display:block;font-weight:800;margin:12px 0 6px;color:var(--gold)}
 .obar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px 0}
 .obar h1{margin:0;font-size:38px;color:var(--gold)}
 .chip{padding:6px 14px;border-radius:999px;font-weight:800;background:#444}
-.chip.run{background:#1f8a4c}.chip.end{background:#8d0b17}.chip.lobby{background:#b58900}
+.chip.run{background:#1f8a4c}.chip.end{background:#8d0b17}.chip.lobby{background:#b58900}.chip.pause{background:#c2570c}
 #oClock{font-size:36px;font-weight:800;font-variant-numeric:tabular-nums}
+.timebox{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;border-radius:14px;background:rgba(255,255,255,.08);border:1px solid rgba(246,199,68,.35)}
+.timebox span{font-weight:800;font-size:14px;color:var(--gold)}
 .tabs{display:flex;gap:8px;margin:6px 0 12px;flex-wrap:wrap}
 .tabs button{border:0;border-radius:12px;padding:10px 16px;font:800 16px 'Nunito';background:rgba(255,255,255,.12);color:#fff;cursor:pointer}
 .tabs button.on{background:var(--gold);color:#4a2d00}
@@ -229,13 +231,12 @@ const CONFIG = {
 
   sel: "mission-noel-2026",        // sel des hash : si vous le changez, refaites tous vos hash
   penaliteIndiceMin: 5,            // minutes ajoutées par indice utilisé
-  dureeCibleMin: 60,               // affiché sur l'écran de contrôle
+  dureeCibleMin: 60,               // durée de base affichée sur l'écran de contrôle (on peut ajouter du temps avec les boutons +5 / +10 / +15)
   seuilEnLigneSec: 45,
   antiSpam: { essais: 3, secondes: 10 },   // pause après 3 mauvais essais d'affilée
 
   histoire: {
-    accueil: "Ho ho ho… quelle catastrophe ! 🎅\nCe matin, le Père Noël a été vu par un médecin conseil. Son ALD est reconnue. \n\n Il faut recruter une équipe de lutins experts qui pourra le remplacer le moment venu. La direction a réfléchi à un recrutement en 8 étapes. Chaque étape vous donnera une lettre. Réunies, elles formeront le mot magique qui prouvera votre plus grande force.\n\nAttention : Le père noël fait sa tournée mondiale en une nuit. Il faudra être rapide. Bonne chance !",
-    lobby: "Rassemblez votre équipe ! Une fois le top départ donné, votre premier lieu s'affichera.\nÀ chaque étape : trouvez le lieu grâce à l'énigme, scannez le QR code de l'affiche, répondez à la question… et récoltez une lettre.",
+    accueil: "🎅 Alerte au Pôle Nord ! 🎅<br><br>À quelques jours de Noël, une situation impensable vient de se produire : le Père Noël ne pourra pas assurer sa tournée cette année.<br><br>Les sages du Conseil des Lutins ont étudié toutes les possibilités. Trouver un remplaçant ? Impossible. Les compétences du Père Noël sont beaucoup trop rares : organisation parfaite, endurance exceptionnelle, sens de l’orientation, discrétion absolue, gestion des urgences... Aucun lutin ne réunit toutes ces qualités à lui seul.<br><br>Une seule solution demeure : constituer une équipe d’experts capable d’unir ses talents pour devenir, ensemble, le prochain Père Noël.<br><br>La Direction du Pôle Nord a imaginé un parcours de recrutement en 8 étapes. Chaque épreuve vous permettra d’obtenir une lettre. Une fois réunies, elles formeront le mot magique de la récompense.<br><br>Mais attention : Noël approche à grands pas, et des millions d’enfants comptent sur vous. Saurez-vous prouver que plusieurs lutins peuvent accomplir ce qu’un seul Père Noël réalise habituellement ?<br><br><b>Aucun d’entre vous n’est le Père Noël. Mais ensemble, saurez-vous n’en former qu’un ?</b><br><br>Le temps est compté. Bonne chance ! 🎄✨",    lobby: "Rassemblez votre équipe ! Une fois le top départ donné, votre premier lieu s'affichera.\nÀ chaque étape : trouvez le lieu grâce à l'énigme, scannez le QR code de l'affiche, répondez à la question… et récoltez une lettre.",
     depart: "Le chrono est lancé ! Votre parcours est unique : vous ne croiserez pas les autres équipes au même endroit. Déchiffrez l'énigme ci-dessous pour trouver votre premier lieu.",
     final: "Vous avez toutes les lettres ! Remontez à l'étage de la direction pour montrer votre succès.",
     fin: "Ho ho ho ! Bravo à celles et ceux qui ont réussi les 8 étapes. Joyeux Noël à toute l'équipe RH ! 🎄"
@@ -416,6 +417,20 @@ const now = () => Date.now() + clockOff;
 const gid = () => S.game.id || '0';
 const runId = () => S.game.runId || '0';
 const saveL = () => LS.set('mn-L', L);
+
+/* Temps de jeu effectif à l'instant t : on retire les périodes de pause */
+function elapsed(t) {
+  const st = S.game.startedAt || 0; if (!st) return 0;
+  let ms = t - st; const ps = S.game.pauses || {};
+  for (const k in ps) {
+    const p = ps[k]; if (!p || !p.from) continue;
+    const to = p.to || Infinity;
+    if (t > p.from) ms -= Math.min(t, to) - p.from;
+  }
+  return Math.max(0, ms);
+}
+const targetMin = () => Math.max(1, CONFIG.dureeCibleMin + (S.game.extraMin || 0));
+
 function ensureL() {
   if (!ME || !ME.team) return;
   if (L.team !== ME.team || (L.run || '0') !== runId()) { L = { team: ME.team, run: runId(), progress: 0, hints: {}, log: {}, finishedAt: null }; saveL(); }
@@ -447,7 +462,7 @@ function ranking() {
     const fin = !!v.finishedAt && v.progress >= n;
     let last = 0; for (const k in v.log) last = Math.max(last, v.log[k].at || 0);
     const endT = fin ? v.finishedAt : (last || now());
-    return { id, fin, steps: v.progress, n, pen, ms: start ? Math.max(0, endT - start + pen) : 0 };
+    return { id, fin, steps: v.progress, n, pen, ms: start ? elapsed(endT) + pen : 0 };
   });
   rows.sort((a, b) => (b.fin - a.fin) || (a.fin ? a.ms - b.ms : (b.steps - a.steps) || (a.ms - b.ms)));
   return rows;
@@ -703,10 +718,14 @@ function showGame() {
   ensureL();
   const tv = teamView(ME.team), order = orderOf(ME.team);
   if (tv.finishedAt && tv.progress >= order.length) return viewDone();
+  if (st === 'paused') return viewPaused();
   if (tv.progress >= order.length) return viewFinal();
   const cur = order[tv.progress];
   if (openStep != null) return openStep === cur.id ? viewQuestion(cur) : viewWrong(cur);
   viewRoute(cur);
+}
+function viewPaused() {
+  setView('paused', '<div class="card warn center"><div class="big bounce">⏸️</div><h2>Jeu en pause</h2><p>Le Père Noël a arrêté le chrono. Restez où vous êtes : le jeu reprend très bientôt, votre temps ne tourne plus.</p></div>');
 }
 function viewLobby() {
   const E = CONFIG.equipes[ME.team];
@@ -808,7 +827,7 @@ function viewDone() {
   setView('done', '<div class="card ok center"><div class="big bounce">🏅</div><h2>Mission accomplie !</h2><p>Le Père Noël a retrouvé la mémoire grâce à vous !</p><p class="bigtime" id="dTime"></p><p class="muted">' +
     (pen ? 'dont ' + pen + ' min de pénalité (indices)' : 'Aucun indice utilisé : bravo !') + '</p></div><div class="card"><p>' + nl(CONFIG.histoire.fin) + '</p><p class="muted">Restez ensemble : le Père Noël annoncera la fin du jeu et le classement dans la salle Patio.</p></div>',
     () => confetti(innerWidth / 2, innerHeight / 3, 200));
-  const e = $('#dTime'); if (e) e.textContent = fmt((tv.finishedAt || now()) - (S.game.startedAt || now()) + pen * 60000);
+  const e = $('#dTime'); if (e) e.textContent = fmt(elapsed(tv.finishedAt || now()) + pen * 60000);
 }
 function viewEnded() {
   setView('ended', '<div class="card hl center"><div class="big bounce">🔔</div><h2>Le jeu est terminé !</h2><p>Retournez dans la grande salle : le Père Noël va annoncer les résultats.</p></div><div id="board"></div>');
@@ -819,7 +838,7 @@ function boardHTML(showRank) {
   let h = '<div class="card"><h2>📋 Réponses de toutes les équipes</h2>';
   if (showRank) h += rk.map((r, i) => '<div class="feedrow">' + (['🥇', '🥈', '🥉'][i] || (i + 1) + '.') + ' ' + CONFIG.equipes[r.id].symbole + ' <b style="color:' + CONFIG.equipes[r.id].couleur + '">' + esc(CONFIG.equipes[r.id].nom) + '</b> — ' + (r.fin ? fmt(r.ms) + (r.pen ? ' (dont ' + (r.pen / 60000) + ' min de pénalité)' : '') : r.steps + '/' + r.n + ' étapes') + '</div>').join('');
   h += '<div class="tablewrap"><table class="t"><tr><th>Lieu</th>' + ids.map(id => '<th style="color:' + CONFIG.equipes[id].couleur + '">' + CONFIG.equipes[id].symbole + ' ' + esc(CONFIG.equipes[id].nom.replace('Équipe ', '')) + '</th>').join('') + '</tr>';
-  h += CONFIG.etapes.map(s => '<tr><td><b>' + s.id + '. ' + esc(s.lieu) + '</b></td>' + ids.map(id => { const e = teamView(id).log['s' + s.id]; return e ? '<td>✅ <b>' + esc(e.answer) + '</b><br><small>' + (e.hint ? '💡 ' : '') + (e.fails ? '✖' + e.fails + ' ' : '') + (start && e.at ? fmt(e.at - start) : '') + '</small></td>' : '<td class="muted">—</td>'; }).join('') + '</tr>').join('');
+  h += CONFIG.etapes.map(s => '<tr><td><b>' + s.id + '. ' + esc(s.lieu) + '</b></td>' + ids.map(id => { const e = teamView(id).log['s' + s.id]; return e ? '<td>✅ <b>' + esc(e.answer) + '</b><br><small>' + (e.hint ? '💡 ' : '') + (e.fails ? '✖' + e.fails + ' ' : '') + (start && e.at ? fmt(elapsed(e.at)) : '') + '</small></td>' : '<td class="muted">—</td>'; }).join('') + '</tr>').join('');
   h += '<tr><td><b>🔐 Mot de passe</b></td>' + ids.map(id => { const f = teamView(id).finalAnswer; return '<td>' + (f ? '<b>' + esc(f) + '</b>' : '<span class="muted">—</span>') + '</td>'; }).join('') + '</tr></table></div></div>';
   return h;
 }
@@ -868,10 +887,12 @@ function clock() {
     const e = $('#chrono'); if (!e || !ME || !ME.team) return;
     const g = S.game, st = g.startedAt; if ((g.status || 'lobby') === 'lobby' || !st) { e.innerHTML = '--:--'; return; }
     const tv = teamView(ME.team), pen = penMin(tv) * 60000, end = tv.finishedAt || (g.status === 'ended' && g.endedAt) || now();
-    e.innerHTML = fmt(end - st + pen) + '<small>' + (pen ? 'dont +' + pen / 60000 + ' min d\'indices' : 'chrono') + '</small>';
+    e.innerHTML = fmt(elapsed(end) + pen) + '<small>' + (g.status === 'paused' && !tv.finishedAt ? '⏸ en pause' : pen ? 'dont +' + pen / 60000 + ' min d\'indices' : 'chrono') + '</small>';
   } else if (MODE === 'orga' && orgaReady) {
-    const g = S.game, st = g.startedAt; let el = 0; if (st && g.status === 'running') el = now() - st; else if (st && g.endedAt) el = g.endedAt - st;
-    $('#oClock').textContent = st ? fmt(el) + ' / ' + CONFIG.dureeCibleMin + ' min' : '--:--';
+    const g = S.game, st = g.startedAt; let el = 0; if (st) el = elapsed(g.status === 'ended' && g.endedAt ? g.endedAt : now());
+    const tgt = targetMin(), c = $('#oClock');
+    c.textContent = st ? fmt(el) + ' / ' + tgt + ' min' : '--:--';
+    c.style.color = st && el > tgt * 60000 ? '#ff8a8a' : '';
   }
 }
 async function beat() {
@@ -954,10 +975,31 @@ function orgaGate() {
   const go = async () => { if (await pinOK($('#pin').value)) { sessionStorage.setItem('mn-orga', '1'); orgaStart(); } else $('#pinerr').textContent = 'Code incorrect.'; };
   $('#pinok').onclick = go; $('#pin').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
+
+/* ----- pause / reprise / temps supplémentaire ----- */
+async function pauseGame() {
+  await W('push', '/game/pauses', { from: SV });
+  await W('patch', '/game', { status: 'paused' });
+  tick();
+}
+async function resumeGame() {
+  const ps = S.game.pauses || {};
+  for (const k in ps) if (ps[k] && !ps[k].to) await W('patch', '/game/pauses/' + k, { to: SV });
+  await W('patch', '/game', { status: 'running', endedAt: null, podium: null });
+  tick();
+}
+async function addTime(d) {
+  const cur = S.game.extraMin || 0, nv = Math.max(1 - CONFIG.dureeCibleMin, cur + d);
+  await W('patch', '/game', { extraMin: nv });
+  toast('⏱ Durée du jeu : ' + Math.max(1, CONFIG.dureeCibleMin + nv) + ' min');
+  tick();
+}
+
 function orgaStart() {
   document.body.classList.add('orga'); const ids = Object.keys(CONFIG.equipes);
   $('#view').innerHTML = '<div class="obar"><h1>🎅 Centre de contrôle</h1><span class="chip" id="oSt">…</span><span id="oClock">--:--</span><span class="muted" id="oMode"></span>' +
-    '<div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm green" id="bStart">▶ Top départ</button><button class="btn sm" id="bEnd">■ Fin du jeu</button><button class="btn sm gold" id="bPod">🏆 Podium</button></div></div>' +
+    '<div class="timebox"><span>⏱ Temps :</span><button class="btn sm ghost" data-add="-5">−5</button><button class="btn sm gold" data-add="5">+5 min</button><button class="btn sm gold" data-add="10">+10 min</button><button class="btn sm gold" data-add="15">+15 min</button></div>' +
+    '<div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm green" id="bStart">▶ Top départ</button><button class="btn sm gold" id="bPause">⏸ Pause</button><button class="btn sm" id="bEnd">■ Fin du jeu</button><button class="btn sm gold" id="bPod">🏆 Podium</button></div></div>' +
     '<div class="tabs"><button class="on" data-t="tJeu">🎄 Jeu</button><button data-t="tRep">📋 Réponses</button><button data-t="tJou">👥 Joueurs</button><button data-t="tOut">🛠 Outils</button></div>' +
     '<section id="tJeu"><div class="grid4" id="oTeams"></div><div class="ocols"><div class="card"><h2>⚡ Dernières validations</h2><div id="oFeed"></div></div>' +
     '<div class="card"><h2>💬 Messages</h2><div id="oMsgs" class="oscroll"></div><div class="compose"><select id="oTo"><option value="all">📢 Toutes les équipes</option>' + ids.map(i => '<option value="' + i + '">' + CONFIG.equipes[i].symbole + ' ' + esc(CONFIG.equipes[i].nom) + '</option>').join('') + '</select>' +
@@ -973,11 +1015,16 @@ function orgaStart() {
   $('#lnkP').value = location.origin + location.pathname;
   $('#routes').innerHTML = ids.map(i => '<p><b style="color:' + CONFIG.equipes[i].couleur + '">' + CONFIG.equipes[i].symbole + ' ' + esc(CONFIG.equipes[i].nom) + '</b> : ' + orderOf(i).map(s => s.id + '. ' + esc(s.lieu)).join(' → ') + '</p>').join('');
   $$('.tabs button').forEach(b => b.onclick = () => { $$('.tabs button').forEach(x => x.classList.toggle('on', x === b)); ['tJeu', 'tRep', 'tJou', 'tOut'].forEach(id => $('#' + id).hidden = id !== b.dataset.t); renderOrga(); });
-  $('#bStart').onclick = async () => { if (confirm('Donner le top départ à toutes les équipes ?')) { await W('patch', '/game', { status: 'running', startedAt: SV, endedAt: null, podium: null }); tick(); } };
+  $$('[data-add]').forEach(b => b.onclick = () => addTime(parseInt(b.dataset.add, 10)));
+  $('#bStart').onclick = async () => { if (confirm('Donner le top départ à toutes les équipes ?')) { await W('patch', '/game', { status: 'running', startedAt: SV, endedAt: null, podium: null, pauses: null }); tick(); } };
+  $('#bPause').onclick = async () => {
+    if ((S.game.status || 'lobby') === 'paused') { await resumeGame(); }
+    else if (confirm('Mettre le jeu en pause ? Le chrono de toutes les équipes sera gelé et leurs téléphones afficheront « Jeu en pause ».')) { await pauseGame(); }
+  };
   $('#bEnd').onclick = async () => { if (confirm('Annoncer la fin du jeu ? Les téléphones afficheront le tableau des réponses.')) { await W('patch', '/game', { status: 'ended', endedAt: SV }); tick(); } };
   $('#bPod').onclick = async () => { await W('patch', '/game', { podium: SV }); tick(); };
-  $('#rResume').onclick = async () => { await W('patch', '/game', { status: 'running', endedAt: null, podium: null }); tick(); };
-  $('#rNew').onclick = async () => { if (confirm('Nouvelle manche ? Efface progression, messages et chrono (garde les inscrits).')) { await W('del', '/teams'); await W('del', '/msgs'); await W('put', '/game', Object.assign({}, S.game, { status: 'lobby', runId: rid(), startedAt: null, endedAt: null, podium: null })); tick(); } };
+  $('#rResume').onclick = () => resumeGame();
+  $('#rNew').onclick = async () => { if (confirm('Nouvelle manche ? Efface progression, messages et chrono (garde les inscrits).')) { await W('del', '/teams'); await W('del', '/msgs'); await W('put', '/game', Object.assign({}, S.game, { status: 'lobby', runId: rid(), startedAt: null, endedAt: null, podium: null, pauses: null, extraMin: null })); tick(); } };
   $('#rAll').onclick = async () => { if (confirm('Tout effacer, y compris les inscriptions ?')) { await W('del', '/teams'); await W('del', '/msgs'); await W('del', '/players'); await W('put', '/game', { id: rid(), runId: rid(), status: 'lobby' }); tick(); } };
   $('#hGo').onclick = async () => { const a = $('#hAns').value; try { $('#hOut').textContent = 'hash: "' + await hashAnswer($('#hSel').value, a) + '",   // réponse normalisée : ' + norm(a); } catch (e) { $('#hOut').textContent = 'Erreur : ouvrez cette page en https (GitHub Pages) ou en localhost.'; } };
   $('#oSend').onclick = async () => { const t = $('#oText').value.trim(), to = $('#oTo').value; if (!t) return; $('#oText').value = ''; await W('push', '/msgs', { from: 'orga', team: to === 'all' ? null : to, to, text: t.slice(0, 500), at: SV }); oRead = Date.now() + 1e9 > 0 ? oRead : oRead; tick(); };
@@ -991,10 +1038,12 @@ function orgaStart() {
 function renderOrga() {
   if (!orgaReady) return;
   const g = S.game, st = g.status || 'lobby', ids = Object.keys(CONFIG.equipes), start = g.startedAt || 0;
-  const chip = $('#oSt'); chip.textContent = { lobby: '⏳ Inscriptions', running: '▶ Jeu en cours', ended: '■ Jeu terminé' }[st] || st; chip.className = 'chip ' + ({ lobby: 'lobby', running: 'run', ended: 'end' }[st] || '');
+  const chip = $('#oSt'); chip.textContent = { lobby: '⏳ Inscriptions', running: '▶ Jeu en cours', paused: '⏸ Jeu en pause', ended: '■ Jeu terminé' }[st] || st; chip.className = 'chip ' + ({ lobby: 'lobby', running: 'run', paused: 'pause', ended: 'end' }[st] || '');
   const pl = Object.values(S.players);
   $('#oMode').textContent = (DB.mode === 'firebase' ? '☁️ en ligne' : '🧪 mode local (test)') + ' · ' + pl.length + ' inscrit(s), ' + pl.filter(isOn).length + ' en ligne';
-  $('#bStart').disabled = st === 'running'; $('#bEnd').disabled = st !== 'running';
+  $('#bStart').disabled = st === 'running' || st === 'paused';
+  $('#bEnd').disabled = st !== 'running' && st !== 'paused';
+  const bp = $('#bPause'); bp.disabled = st !== 'running' && st !== 'paused'; bp.textContent = st === 'paused' ? '▶ Reprendre' : '⏸ Pause'; bp.className = 'btn sm ' + (st === 'paused' ? 'green' : 'gold');
   clock();
   const msgs = Object.entries(S.msgs).map(([k, m]) => Object.assign({ k }, m)).sort((a, b) => cmpMsg(b, a));
   const unreadBy = {}; msgs.forEach(m => { if (m.from === 'team' && (m.at || 0) > oRead) unreadBy[m.team] = (unreadBy[m.team] || 0) + 1; });
@@ -1003,7 +1052,7 @@ function renderOrga() {
   if (!$('#tJeu').hidden) {
     const cards = ids.map(id => {
       const E = CONFIG.equipes[id], tv = teamView(id), order = orderOf(id), n = order.length, cur = order[tv.progress], pen = Object.keys(tv.hints).length;
-      let el = 0; if (start) el = (tv.finishedAt || (st === 'ended' && g.endedAt) || now()) - start + pen * CONFIG.penaliteIndiceMin * 60000;
+      let el = 0; if (start) el = elapsed(tv.finishedAt || (st === 'ended' && g.endedAt) || now()) + pen * CONFIG.penaliteIndiceMin * 60000;
       const mem = pl.filter(p => p.team === id).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fr'));
       const state = tv.finishedAt ? '🏁 Mission terminée' : tv.progress >= n ? '🔐 Mot de passe final' : cur ? '📍 Cible : <b>' + esc(cur.lieu) + '</b>' : '';
       return '<div class="tcard" style="--c:' + E.couleur + '"><h3>' + E.symbole + ' ' + esc(E.nom) + (unreadBy[id] ? ' <span class="badge">✉ ' + unreadBy[id] + '</span>' : '') + '</h3><div class="pbar"><i style="width:' + Math.round(100 * Math.min(tv.progress, n) / n) + '%"></i></div>' +
@@ -1014,7 +1063,7 @@ function renderOrga() {
     const ev = [];
     ids.forEach(id => { const tv = teamView(id); for (const k in tv.log) { const s = CONFIG.etapes.find(x => 's' + x.id === k); ev.push({ id, txt: 'a validé « ' + (s ? s.lieu : k) + ' »', at: tv.log[k].at || 0 }); } if (tv.finishedAt) ev.push({ id, txt: 'a terminé la mission 🏁', at: tv.finishedAt }); });
     ev.sort((a, b) => b.at - a.at);
-    const feed = ev.slice(0, 10).map(e => '<div class="feedrow">' + CONFIG.equipes[e.id].symbole + ' <b style="color:' + CONFIG.equipes[e.id].couleur + '">' + esc(CONFIG.equipes[e.id].nom) + '</b> ' + e.txt + ' <span class="muted">' + (start && e.at ? fmt(e.at - start) : '') + '</span></div>').join('') || '<p class="muted">Rien pour l\'instant.</p>';
+    const feed = ev.slice(0, 10).map(e => '<div class="feedrow">' + CONFIG.equipes[e.id].symbole + ' <b style="color:' + CONFIG.equipes[e.id].couleur + '">' + esc(CONFIG.equipes[e.id].nom) + '</b> ' + e.txt + ' <span class="muted">' + (start && e.at ? fmt(elapsed(e.at)) : '') + '</span></div>').join('') || '<p class="muted">Rien pour l\'instant.</p>';
     setHTML($('#oFeed'), feed, feed);
     const ml = msgs.slice(0, 60).map(m => {
       const isT = m.from === 'team', E = CONFIG.equipes[m.team], nw = isT && (m.at || 0) > oRead;
@@ -1023,7 +1072,7 @@ function renderOrga() {
     }).join('') || '<p class="muted">Aucun message pour l\'instant.</p>';
     setHTML($('#oMsgs'), ml + '|' + oRead, ml);
   }
-  if (!$('#tRep').hidden) setHTML($('#repBoard'), JSON.stringify([S.teams, g.podium, g.startedAt]), boardHTML(true));
+  if (!$('#tRep').hidden) setHTML($('#repBoard'), JSON.stringify([S.teams, g.podium, g.startedAt, g.pauses]), boardHTML(true));
   if (!$('#tJou').hidden) {
     const arr = Object.entries(S.players).map(([k, p]) => Object.assign({ k }, p)).sort((a, b) => (a.team || 'z').localeCompare(b.team || 'z') || (a.name || '').localeCompare(b.name || '', 'fr'));
     const sig = JSON.stringify(arr.map(p => [p.k, p.name, p.team || '', isOn(p)]));
